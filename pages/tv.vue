@@ -1,6 +1,7 @@
 <script setup>
 import { useRoute, useRouter } from 'vue-router'
 import { ref, computed, watch, onMounted } from 'vue'
+
 /* =====================
    ROUTE & CONFIG
 ===================== */
@@ -16,7 +17,6 @@ const tv = ref(null)
 const seasonList = ref([])
 const seasonData = ref(null)
 const landscapeImages = ref([])
-const trailerUrl = ref('')
 
 // Mode gambar: 'with-text' | 'no-text' | 'light-edit'
 const imageMode = ref('with-text')
@@ -41,6 +41,7 @@ const skipNextSeasonReset = ref(false)
 const youtubeTitle = ref('')
 const youtubeDescription = ref('')
 const isGeneratingGemini = ref(false)
+const randomSeed = ref(0)
 
 /* =====================
    FETCH TV DETAIL
@@ -61,7 +62,7 @@ if (tvId) {
 }
 
 /* =====================
-   FETCH IMAGES, VIDEOS (TRAILER) & FORMAT
+   FETCH IMAGES & FORMAT
 ===================== */
 function formatFullDate(date) {
   if (!date) return ''
@@ -88,22 +89,6 @@ if (tvId) {
       '&format=jpg&n=-1&q=90'
     )
   })
-
-  // Fetch Trailer Link
-  const videos = await $fetch(
-    `https://api.themoviedb.org/3/tv/${tvId}/videos`,
-    {
-      query: { api_key: config.public.tmdbApiKey, language: 'en-US' }
-    }
-  )
-
-  const trailer = (videos.results || []).find(
-    v => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser')
-  )
-
-  if (trailer) {
-    trailerUrl.value = `https://www.youtube.com/watch?v=${trailer.key}`
-  }
 }
 
 /* =====================
@@ -175,12 +160,11 @@ watch(selectedSeason, async (s) => {
       }
     }
   } catch {
-    // Jika season belum ada di TMDB saat input manual, tetap biarkan state jalan
     seasonData.value = null
   }
 })
 
-// Sinkronkan nilai input manual saat dropdown berubah (jika tidak sedang mengetik manual)
+// Sinkronkan nilai input manual saat dropdown berubah
 watch([selectedSeason, selectedEpisode], ([s, e]) => {
   if (s) manualSeason.value = Number(s)
   if (e) manualEpisode.value = Number(e)
@@ -218,7 +202,7 @@ function resetToAutoTMDB() {
 }
 
 /* =====================
-   EPISODE DATA & LINKS
+   EPISODE DATA & URL BUILDER
 ===================== */
 const episodeData = computed(() => {
   if (!seasonData.value?.episodes) return null
@@ -227,30 +211,18 @@ const episodeData = computed(() => {
   )
 })
 
-const slug = computed(() =>
-  tv.value
-    ? tv.value.name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '')
-    : ''
-)
-
-/* =====================
-   URL AWAL (TANPA SHORTLINK)
-===================== */
-const targetUrl = computed(() => {
+function buildEpisodeUrl(domain) {
   if (!tv.value || !selectedSeason.value || !selectedEpisode.value) return ''
 
   const id = tvId || tv.value.id || ''
-  const formattedSlug = tv.value.name
+  const formattedSlug = (tv.value.name || '')
     .toLowerCase()
     .replace(/[^a-z0-9\s-]/g, '')
     .trim()
     .replace(/\s+/g, '-')
 
-  return `https://usflix.online/tv/${id}/${formattedSlug}-${selectedSeason.value}-${selectedEpisode.value}`
-})
+  return `${domain}/tv/${id}/${formattedSlug}-${selectedSeason.value}-${selectedEpisode.value}`
+}
 
 /* =====================
    HELPER NAMA FILE THUMBNAIL
@@ -296,12 +268,10 @@ async function generateWithGemini() {
     isGeneratingGemini.value = false
   }
 
-  // Fallback otomatis mengikuti Season & Episode aktif
   youtubeTitle.value = `${name} Season ${s} Episode ${e} [F.u.l.l E.p.i.s.o.d.e]`
   youtubeDescription.value = `Watch ${name} - Season ${s} Episode ${e} Full Episode\n\n${name} S${s}E${e} HD\n${name} S${s} E${e} Full HD\n${name} S${s}XE${e} Full Episode\n${name} S${s} X E${e} Full Episode HD\n${name} Season ${s} Episode ${e} HD\n${name} Season ${s} Episode ${e} Full HD\n${name} Season ${s} Episode ${e} Full Episode\n\nThis video contains commentary, reactions, analysis, and discussion about ${name} Season ${s} Episode ${e}.\n\nI hope you enjoy watching the series ${name} Season ${s} Episode ${e} on My Channel.\nSubscribe to my channel and get notifications for the latest Episodes.\nThanks for visiting & watching.\n\n#${cleanName}\n#${cleanName}season${s}\n#${cleanName}episode${e}\n#${cleanName}s${s}e${e}\n#tvseries #episodereview #seriesrecap #showbreakdown`
 }
 
-// Auto-trigger saat Season atau Episode berubah
 watch([selectedSeason, selectedEpisode], ([s, e]) => {
   if (s && e) {
     generateWithGemini()
@@ -311,60 +281,48 @@ watch([selectedSeason, selectedEpisode], ([s, e]) => {
 /* =====================
    CSV EXPORT GENERATOR
 ===================== */
-// Opsional: naikkan nilainya (misal randomSeed.value++) jika ingin mengacak ulang judul & deskripsi
-const randomSeed = ref(0)
-
-const customCSV = computed(() => {
-  // Memicu evaluasi ulang saat randomSeed berubah
-  void randomSeed.value
-
+function buildCsvRowForDomain(domain, variantIndex = 0) {
   if (!tv.value || !selectedSeason.value || !selectedEpisode.value) return ''
 
   const name = (tv.value.name || '').trim()
   const s = selectedSeason.value
   const e = selectedEpisode.value
-
-  // Slug huruf & angka saja untuk hashtag dinamis dari judul TMDB
   const slug = name.toLowerCase().replace(/[^a-z0-9]/g, '')
 
-  // 1. Cast penuh dari TMDB jika tersedia
   const castFullTags = Array.isArray(tv.value.credits?.cast)
     ? tv.value.credits.cast
         .slice(0, 3)
-        .map((c) => (c?.name || '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+        .map(c => (c?.name || '').toLowerCase().replace(/[^a-z0-9]/g, ''))
         .filter(Boolean)
-        .map((actor) => `#${actor}`)
+        .map(actor => `#${actor}`)
     : []
 
-  // 2. Pecahan kata nama cast (fallback ke mcdermott & monk jika kosong)
   const rawCastParts = Array.isArray(tv.value.credits?.cast)
     ? tv.value.credits.cast
         .slice(0, 2)
-        .flatMap((c) =>
+        .flatMap(c =>
           (c?.name || '')
             .toLowerCase()
             .split(/\s+/)
-            .map((part) => part.replace(/[^a-z0-9]/g, ''))
+            .map(part => part.replace(/[^a-z0-9]/g, ''))
         )
         .filter(Boolean)
     : []
 
   const fallbackCastParts = ['mcdermott', 'monk']
   const castPartTags = (rawCastParts.length ? rawCastParts : fallbackCastParts).map(
-    (part) => `#${part}`
+    part => `#${part}`
   )
 
-  // 3. Network dari TMDB jika tersedia, fallback ke #9now jika kosong
   const networkTags =
     Array.isArray(tv.value.networks) && tv.value.networks.length
       ? tv.value.networks
           .slice(0, 2)
-          .map((n) => (n?.name || '').toLowerCase().replace(/[^a-z0-9]/g, ''))
+          .map(n => (n?.name || '').toLowerCase().replace(/[^a-z0-9]/g, ''))
           .filter(Boolean)
-          .map((net) => `#${net}`)
+          .map(net => `#${net}`)
       : ['#9now']
 
-  // Variasi judul random (tetap mempertahankan gaya `; Season ... Episode ...`)
   const titleTemplates = [
     `${name} ; Season ${s} Episode ${e} HD`,
     `${name} ; Season ${s} Episode ${e} Full HD`,
@@ -373,8 +331,8 @@ const customCSV = computed(() => {
     `${name} ; Season ${s} Episode ${e} - Full HD`
   ]
 
-  const randomTitle =
-    titleTemplates[Math.floor(Math.random() * titleTemplates.length)]
+  const pickedTitle =
+    titleTemplates[(variantIndex + Math.floor(Math.random() * titleTemplates.length)) % titleTemplates.length]
 
   const dynamicTags = [
     ...castFullTags,
@@ -387,7 +345,6 @@ const customCSV = computed(() => {
 
   const uniqueTags = [...new Set(dynamicTags)].join(' ')
 
-  // Variasi deskripsi random saat reload / evaluasi ulang
   const descriptionTemplates = [
     [
       `${name} ; Season ${s} Episode ${e} - Full Episode`,
@@ -431,21 +388,50 @@ const customCSV = computed(() => {
     ].join('\n')
   ]
 
-  const fullDescription =
-    descriptionTemplates[Math.floor(Math.random() * descriptionTemplates.length)]
+  const pickedDescription =
+    descriptionTemplates[(variantIndex + Math.floor(Math.random() * descriptionTemplates.length)) % descriptionTemplates.length]
 
   const thumbs = Array.from({ length: 5 }, (_, i) =>
     `C:\\Users\\Administrator\\Desktop\\thumb\\${getThumbnailFilename(i)}`
   )
 
-  const commentText = `Watch ${name} S${s} E${e} Full Ep: ${targetUrl.value}`
+  const episodeUrl = buildEpisodeUrl(domain)
+  const commentText = `Watch ${name} S${s} E${e} Full Ep: ${episodeUrl}`
 
   return [
-    `"${randomTitle.replace(/"/g, '""')}"`,
-    `"${fullDescription.replace(/"/g, '""')}"`,
+    `"${pickedTitle.replace(/"/g, '""')}"`,
+    `"${pickedDescription.replace(/"/g, '""')}"`,
     ...thumbs,
     `"${commentText.replace(/"/g, '""')}"`
   ].join(',')
+}
+
+// 2 kotak CSV terpisah: masing-masing 1 baris saja
+const csvUsflixSingleRow = computed(() => {
+  void randomSeed.value
+  if (!tv.value || !selectedSeason.value || !selectedEpisode.value) return ''
+  return buildCsvRowForDomain('https://usflix.online', 0)
+})
+
+const csvPrimeSeriesSingleRow = computed(() => {
+  void randomSeed.value
+  if (!tv.value || !selectedSeason.value || !selectedEpisode.value) return ''
+  return buildCsvRowForDomain('https://primeseries.online', 0)
+})
+
+// 1 kotak CSV gabungan di bawahnya: 5 baris usflix + 5 baris primeseries (total 10 baris)
+const combinedBulkCSV = computed(() => {
+  void randomSeed.value
+  if (!tv.value || !selectedSeason.value || !selectedEpisode.value) return ''
+
+  const usflix5 = Array.from({ length: 5 }, (_, i) =>
+    buildCsvRowForDomain('https://usflix.online', i)
+  )
+  const prime5 = Array.from({ length: 5 }, (_, i) =>
+    buildCsvRowForDomain('https://primeseries.online', i)
+  )
+
+  return [...usflix5, ...prime5].filter(Boolean).join('\n')
 })
 
 /* =====================
@@ -588,85 +574,20 @@ function copy(text) {
   <div v-if="tv" class="page">
     <div class="container">
 
-      <!-- HEADER + EPISODE SELECTOR -->
+      <!-- HEADER -->
       <header class="header">
         <div>
-          <span class="badge">Studio Mode + Gemini AI (English)</span>
+          <span class="badge">Studio Mode · Gemini AI</span>
           <h1 class="title">{{ tv.name }}</h1>
         </div>
-
-        <div class="selector-group">
-          <div class="select-wrapper">
-            <select v-model="selectedSeason">
-              <option v-for="s in seasonList" :key="s.id" :value="s.season_number">
-                Season {{ s.season_number }}
-              </option>
-            </select>
-          </div>
-
-          <div class="select-wrapper">
-            <select v-model="selectedEpisode">
-              <option
-                v-for="e in seasonData?.episodes"
-                :key="e.id"
-                :value="e.episode_number"
-              >
-                Eps {{ e.episode_number }} {{ e.air_date ? `(${formatFullDate(e.air_date).split(',')[0]})` : '' }}
-              </option>
-            </select>
-          </div>
+        <div class="header-meta">
+          <span class="active-pill">
+            Season {{ selectedSeason ?? '-' }} · Episode {{ selectedEpisode ?? '-' }}
+          </span>
         </div>
       </header>
 
-      <!-- MANUAL EPISODE BAR -->
-      <section class="manual-bar">
-        <span class="manual-tag" :class="{ 'is-active': isManualMode }">
-          {{ isManualMode ? 'MANUAL OVERRIDE AKTIF' : 'MODE OTOMATIS (TMDB)' }}
-        </span>
-
-        <form class="manual-controls" @submit.prevent="applyManualEpisode">
-          <div class="manual-field">
-            <label for="manual-season">Season</label>
-            <input
-              id="manual-season"
-              v-model.number="manualSeason"
-              type="number"
-              min="0"
-              step="1"
-              class="manual-num-input"
-              @change="applyManualEpisode"
-            />
-          </div>
-
-          <div class="manual-field">
-            <label for="manual-episode">Episode</label>
-            <input
-              id="manual-episode"
-              v-model.number="manualEpisode"
-              type="number"
-              min="1"
-              step="1"
-              class="manual-num-input"
-              @change="applyManualEpisode"
-            />
-          </div>
-
-          <button type="submit" class="btn btn-primary btn-sm">
-            Terapkan & Generate
-          </button>
-
-          <button
-            v-if="isManualMode"
-            type="button"
-            class="btn btn-secondary btn-sm"
-            @click="resetToAutoTMDB"
-          >
-            Reset Auto
-          </button>
-        </form>
-      </section>
-
-      <!-- THUMBNAILS -->
+      <!-- 1. GENERATED THUMBNAILS -->
       <section class="section">
         <div class="section-header">
           <div class="section-title-group">
@@ -721,55 +642,126 @@ function copy(text) {
         </div>
       </section>
 
-      <!-- YOUTUBE METADATA & CSV -->
+      <!-- 2. MODE OTOMATIS TMDB & SEASON / EPISODE (DI BAWAH THUMBNAIL) -->
+      <section class="control-panel">
+        <div class="control-top">
+          <div class="control-status">
+            <span class="manual-tag" :class="{ 'is-active': isManualMode }">
+              {{ isManualMode ? 'MANUAL OVERRIDE' : 'MODE OTOMATIS TMDB' }}
+            </span>
+            <span v-if="isGeneratingGemini" class="sync-note">Menyinkronkan metadata AI...</span>
+          </div>
+
+          <div class="selector-group">
+            <div class="select-wrapper">
+              <select v-model="selectedSeason" aria-label="Pilih Season TMDB">
+                <option v-for="s in seasonList" :key="s.id" :value="s.season_number">
+                  Season {{ s.season_number }}
+                </option>
+              </select>
+            </div>
+
+            <div class="select-wrapper">
+              <select v-model="selectedEpisode" aria-label="Pilih Episode TMDB">
+                <option
+                  v-for="e in seasonData?.episodes"
+                  :key="e.id"
+                  :value="e.episode_number"
+                >
+                  Eps {{ e.episode_number }} {{ e.air_date ? `(${formatFullDate(e.air_date).split(',')[0]})` : '' }}
+                </option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="control-divider"></div>
+
+        <form class="manual-controls" @submit.prevent="applyManualEpisode">
+          <div class="manual-field">
+            <label for="manual-season">Season</label>
+            <input
+              id="manual-season"
+              v-model.number="manualSeason"
+              type="number"
+              min="0"
+              step="1"
+              class="manual-num-input"
+              @change="applyManualEpisode"
+            />
+          </div>
+
+          <div class="manual-field">
+            <label for="manual-episode">Episode</label>
+            <input
+              id="manual-episode"
+              v-model.number="manualEpisode"
+              type="number"
+              min="1"
+              step="1"
+              class="manual-num-input"
+              @change="applyManualEpisode"
+            />
+          </div>
+
+          <div class="manual-actions">
+            <button type="submit" class="btn btn-primary btn-sm">
+              Terapkan Episode
+            </button>
+
+            <button
+              v-if="isManualMode"
+              type="button"
+              class="btn btn-secondary btn-sm"
+              @click="resetToAutoTMDB"
+            >
+              Reset Auto TMDB
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 3. YOUTUBE METADATA & CSV -->
       <section class="section">
         <div class="section-header">
           <h2 class="section-title">YouTube Metadata & CSV</h2>
-          <button class="btn btn-secondary" @click="generateWithGemini" :disabled="isGeneratingGemini">
-            {{ isGeneratingGemini ? 'Generating AI...' : 'Re-generate Random AI' }}
-          </button>
         </div>
 
-        <div class="grid-inputs">
-          <div class="input-card">
-            <div class="input-header">
-              <label>Video Title (Bypass Safe)</label>
-              <button class="btn-copy" @click="copy(youtubeTitle)">Copy</button>
-            </div>
-            <input type="text" :value="youtubeTitle" readonly class="styled-input" />
-          </div>
-
-          <div class="input-card">
-            <div class="input-header">
-              <label>Target Direct Link</label>
-              <button class="btn-copy" @click="copy(targetUrl)">Copy Link</button>
-            </div>
-            <input type="text" :value="targetUrl" readonly class="styled-input link-style" />
-          </div>
-
-          <div class="input-card">
-            <div class="input-header">
-              <label>Trailer Link</label>
-              <button class="btn-copy" @click="copy(trailerUrl)">Copy Link</button>
-            </div>
-            <input type="text" :value="trailerUrl" readonly class="styled-input link-style" placeholder="No trailer available" />
-          </div>
-        </div>
-
-        <div class="input-card huge-box">
+        <!-- VIDEO TITLE -->
+        <div class="input-card">
           <div class="input-header">
-            <label>Video Description (English - No Links)</label>
-            <button class="btn-copy" @click="copy(youtubeDescription)">Copy Description</button>
+            <label>Video Title (Bypass Safe)</label>
+            <button class="btn-copy" @click="copy(youtubeTitle)">Copy</button>
           </div>
-          <textarea :value="youtubeDescription" readonly class="styled-textarea"></textarea>
+          <input type="text" :value="youtubeTitle" readonly class="styled-input" />
         </div>
 
+        <!-- 2 KOTAK CSV BULK ROW TERPISAH (MASING-MASING 1 BARIS CSV) -->
+        <div class="grid-inputs">
+          <div class="input-card csv-box">
+            <div class="input-header">
+              <label>CSV Bulk Row · 1x usflix.online</label>
+              <button class="btn-copy" @click="copy(csvUsflixSingleRow)">Copy CSV</button>
+            </div>
+            <textarea :value="csvUsflixSingleRow" readonly class="styled-textarea code-font"></textarea>
+          </div>
+
+          <div class="input-card csv-box">
+            <div class="input-header">
+              <label>CSV Bulk Row · 1x primeseries.online</label>
+              <button class="btn-copy" @click="copy(csvPrimeSeriesSingleRow)">Copy CSV</button>
+            </div>
+            <textarea :value="csvPrimeSeriesSingleRow" readonly class="styled-textarea code-font"></textarea>
+          </div>
+        </div>
+
+        <!-- 1 KOTAK CSV BULK ROW GABUNGAN DI BAWAHNYA (5x USFLIX + 5x PRIMESERIES) -->
         <div class="input-card csv-box">
           <div class="input-header">
-            <label>CSV Bulk Row Data</label>
-            <button class="btn-copy" @click="copy(customCSV)">Copy CSV String</button>
+            <label>CSV Bulk Row · 5x usflix.online + 5x primeseries.online</label>
+            <button class="btn-copy" @click="copy(combinedBulkCSV)">Copy CSV</button>
           </div>
-          <textarea :value="customCSV" readonly class="styled-textarea code-font"></textarea>
+          <textarea :value="combinedBulkCSV" readonly class="styled-textarea code-font"></textarea>
         </div>
       </section>
 
@@ -782,164 +774,67 @@ function copy(text) {
 
 .page {
   font-family: 'Inter', sans-serif;
-  background-color: #0b0f19;
+  background-color: #090d16;
   color: #f3f4f6;
   min-height: 100vh;
-  padding: 18px 12px;
+  padding: 20px 14px 36px;
   box-sizing: border-box;
   font-size: 13px;
 }
 
 .container {
-  max-width: 860px;
+  max-width: 880px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
+/* Header */
 .header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-end;
   flex-wrap: wrap;
   gap: 10px;
-  border-bottom: 1px solid #1f2937;
-  padding-bottom: 12px;
+  border-bottom: 1px solid #1e293b;
+  padding-bottom: 14px;
 }
 
 .badge {
-  background: rgba(37, 99, 235, 0.15);
-  color: #3b82f6;
-  padding: 2px 7px;
-  border-radius: 99px;
+  background: rgba(59, 130, 246, 0.14);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  padding: 2px 8px;
+  border-radius: 999px;
   font-size: 0.65rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   display: inline-block;
-  margin-bottom: 4px;
+  margin-bottom: 5px;
 }
 
 .title {
-  font-size: 1.25rem;
+  font-size: 1.3rem;
   font-weight: 700;
   letter-spacing: -0.02em;
   margin: 0;
   color: #ffffff;
 }
 
-.selector-group {
-  display: flex;
-  gap: 8px;
-}
-
-.select-wrapper {
-  position: relative;
-}
-
-.select-wrapper select {
-  appearance: none;
-  background-color: #111827;
-  border: 1px solid #374151;
-  color: #f3f4f6;
-  padding: 6px 26px 6px 10px;
-  border-radius: 7px;
-  font-size: 0.78rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.select-wrapper select:focus {
-  outline: none;
-  border-color: #2563eb;
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
-}
-
-.select-wrapper::after {
-  content: "▼";
-  font-size: 0.65rem;
-  color: #9ca3af;
-  position: absolute;
-  right: 9px;
-  top: 50%;
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
-/* Manual Bar */
-.manual-bar {
+.active-pill {
   background: #111827;
   border: 1px solid #1f2937;
-  border-radius: 9px;
-  padding: 9px 12px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.manual-tag {
-  font-size: 0.62rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: rgba(156, 163, 175, 0.14);
-  color: #9ca3af;
-  width: fit-content;
-}
-
-.manual-tag.is-active {
-  background: rgba(16, 185, 129, 0.16);
-  color: #34d399;
-}
-
-.manual-controls {
-  display: flex;
-  align-items: flex-end;
-  flex-wrap: wrap;
-  gap: 7px;
-}
-
-.manual-field {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.manual-field label {
-  font-size: 0.62rem;
-  font-weight: 600;
-  color: #9ca3af;
-  text-transform: uppercase;
-}
-
-.manual-num-input {
-  width: 64px;
-  background: #1f2937;
-  border: 1px solid #374151;
-  color: #f3f4f6;
-  border-radius: 6px;
-  padding: 5px 7px;
-  font-size: 0.78rem;
-  font-weight: 600;
+  color: #cbd5e1;
   font-family: 'JetBrains Mono', monospace;
-}
-
-.manual-num-input:focus {
-  outline: none;
-  border-color: #2563eb;
-}
-
-.btn-sm {
-  padding: 6px 10px;
   font-size: 0.72rem;
+  font-weight: 500;
+  padding: 5px 10px;
   border-radius: 7px;
 }
 
+/* Sections */
 .section {
   display: flex;
   flex-direction: column;
@@ -958,22 +853,22 @@ function copy(text) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 
 .section-title {
-  font-size: 0.9rem;
+  font-size: 0.88rem;
   font-weight: 600;
-  color: #9ca3af;
+  color: #e2e8f0;
   margin: 0;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
 }
 
 .mode-switch {
   display: inline-flex;
   background: #111827;
   border: 1px solid #1f2937;
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 2px;
   gap: 2px;
 }
@@ -981,18 +876,18 @@ function copy(text) {
 .mode-btn {
   background: transparent;
   border: none;
-  color: #9ca3af;
+  color: #94a3b8;
   font-family: inherit;
   font-size: 0.68rem;
   font-weight: 600;
-  padding: 4px 8px;
-  border-radius: 5px;
+  padding: 4px 9px;
+  border-radius: 6px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .mode-btn:hover {
-  color: #f3f4f6;
+  color: #f8fafc;
 }
 
 .mode-btn.active {
@@ -1000,10 +895,11 @@ function copy(text) {
   color: #ffffff;
 }
 
+/* Thumbnails */
 .thumb-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
-  gap: 8px;
+  gap: 9px;
 }
 
 @media (max-width: 900px) {
@@ -1015,12 +911,12 @@ function copy(text) {
 
 .thumb-card {
   position: relative;
-  border-radius: 8px;
+  border-radius: 9px;
   overflow: hidden;
-  border: 1px solid #1f2937;
+  border: 1px solid #1e293b;
   background-color: #111827;
   aspect-ratio: 16/9;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
 }
 
 .poster {
@@ -1049,37 +945,37 @@ function copy(text) {
 }
 
 .thumb-card:hover .poster {
-  transform: scale(1.05);
+  transform: scale(1.04);
 }
 
 .thumb-card.mode-light-edit.flip-x:hover .poster {
-  transform: scale(-1.05, 1.05);
+  transform: scale(-1.04, 1.04);
 }
 
 .thumb-index {
   position: absolute;
-  top: 5px;
-  left: 5px;
-  background: rgba(0, 0, 0, 0.75);
+  top: 6px;
+  left: 6px;
+  background: rgba(9, 13, 22, 0.78);
   backdrop-filter: blur(4px);
-  color: #fff;
+  color: #f8fafc;
   font-size: 0.62rem;
   font-weight: 600;
-  padding: 1px 5px;
-  border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
   z-index: 3;
 }
 
 .btn-thumb-download {
   position: absolute;
-  top: 5px;
-  right: 5px;
-  background: rgba(37, 99, 235, 0.9);
+  top: 6px;
+  right: 6px;
+  background: rgba(37, 99, 235, 0.92);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 4px;
-  padding: 2px 6px;
+  border-radius: 5px;
+  padding: 2px 7px;
   font-family: inherit;
   font-size: 0.6rem;
   font-weight: 600;
@@ -1098,8 +994,8 @@ function copy(text) {
   left: 0;
   right: 0;
   text-align: center;
-  background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0, 0, 0, 0.85) 100%);
-  padding: 8px 4px 4px 4px;
+  background: linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0, 0, 0, 0.86) 100%);
+  padding: 10px 4px 5px 4px;
   z-index: 2;
   display: flex;
   flex-direction: column;
@@ -1127,6 +1023,149 @@ function copy(text) {
   filter: drop-shadow(0px 2px 3px rgba(0, 0, 0, 0.9));
 }
 
+/* Control Panel: TMDB Auto + Manual Season/Episode di bawah thumbnail */
+.control-panel {
+  background: #111827;
+  border: 1px solid #1e293b;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.control-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.control-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.manual-tag {
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(59, 130, 246, 0.14);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.25);
+}
+
+.manual-tag.is-active {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.sync-note {
+  font-size: 0.7rem;
+  color: #94a3b8;
+}
+
+.selector-group {
+  display: flex;
+  gap: 8px;
+}
+
+.select-wrapper {
+  position: relative;
+}
+
+.select-wrapper select {
+  appearance: none;
+  background-color: #0b0f19;
+  border: 1px solid #334155;
+  color: #f8fafc;
+  padding: 6px 28px 6px 11px;
+  border-radius: 7px;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.select-wrapper select:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+}
+
+.select-wrapper::after {
+  content: "▼";
+  font-size: 0.6rem;
+  color: #94a3b8;
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.control-divider {
+  height: 1px;
+  background: #1e293b;
+}
+
+.manual-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.manual-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.manual-field label {
+  font-size: 0.63rem;
+  font-weight: 600;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.manual-num-input {
+  width: 74px;
+  background: #0b0f19;
+  border: 1px solid #334155;
+  color: #f8fafc;
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.manual-num-input:focus {
+  outline: none;
+  border-color: #2563eb;
+}
+
+.manual-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.btn-sm {
+  padding: 6px 11px;
+  font-size: 0.72rem;
+  border-radius: 7px;
+}
+
+/* Metadata & CSV Cards */
 .grid-inputs {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1139,12 +1178,12 @@ function copy(text) {
 
 .input-card {
   background: #111827;
-  border: 1px solid #1f2937;
-  border-radius: 9px;
-  padding: 10px 12px;
+  border: 1px solid #1e293b;
+  border-radius: 10px;
+  padding: 11px 13px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 
 .input-header {
@@ -1156,17 +1195,17 @@ function copy(text) {
 .input-header label {
   font-size: 0.68rem;
   font-weight: 600;
-  color: #9ca3af;
+  color: #94a3b8;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
 
 .styled-input, .styled-textarea {
   width: 100%;
-  background: #1f2937;
-  border: 1px solid #374151;
-  color: #f3f4f6;
-  border-radius: 6px;
+  background: #0b0f19;
+  border: 1px solid #263244;
+  color: #f8fafc;
+  border-radius: 7px;
   padding: 8px 10px;
   font-size: 0.78rem;
   box-sizing: border-box;
@@ -1176,12 +1215,6 @@ function copy(text) {
 .styled-input:focus, .styled-textarea:focus {
   outline: none;
   border-color: #2563eb;
-  background: #1f2937;
-}
-
-.link-style {
-  color: #60a5fa;
-  font-weight: 500;
 }
 
 .styled-textarea {
@@ -1190,16 +1223,17 @@ function copy(text) {
   line-height: 1.45;
 }
 
-.huge-box .styled-textarea {
-  min-height: 135px;
+.csv-box .styled-textarea {
+  min-height: 155px;
 }
 
 .code-font {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.74rem;
+  font-size: 0.73rem;
   color: #34d399;
 }
 
+/* Buttons */
 .btn {
   font-family: inherit;
   font-weight: 600;
@@ -1208,35 +1242,35 @@ function copy(text) {
   border-radius: 7px;
   cursor: pointer;
   border: none;
-  transition: all 0.2s ease;
+  transition: all 0.18s ease;
 }
 
 .btn-primary {
   background: #2563eb;
   color: #ffffff;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.2);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.22);
 }
 
 .btn-primary:hover {
   background: #1d4ed8;
-  transform: translateY(-1px);
 }
 
 .btn-secondary {
-  background: #374151;
-  color: #ffffff;
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #334155;
 }
 
 .btn-secondary:hover {
-  background: #4b5563;
+  background: #334155;
 }
 
 .btn-copy {
-  background: #1f2937;
-  border: 1px solid #374151;
+  background: #1e293b;
+  border: 1px solid #334155;
   color: #cbd5e1;
-  padding: 3px 8px;
-  border-radius: 5px;
+  padding: 3px 9px;
+  border-radius: 6px;
   font-size: 0.68rem;
   font-weight: 500;
   cursor: pointer;
@@ -1244,8 +1278,7 @@ function copy(text) {
 }
 
 .btn-copy:hover {
-  background: #374151;
+  background: #334155;
   color: #ffffff;
-  border-color: #4b5563;
 }
 </style>
