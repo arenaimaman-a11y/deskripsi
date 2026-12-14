@@ -215,13 +215,7 @@ function buildEpisodeUrl(domain) {
   if (!tv.value || !selectedSeason.value || !selectedEpisode.value) return ''
 
   const id = tvId || tv.value.id || ''
-  const formattedSlug = (tv.value.name || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, '')
-    .trim()
-    .replace(/\s+/g, '-')
-
-  return `${domain}/tv/${id}/${formattedSlug}-${selectedSeason.value}-${selectedEpisode.value}`
+  return `${domain}/tv/${id}/${selectedSeason.value}/${selectedEpisode.value}`
 }
 
 /* =====================
@@ -258,7 +252,7 @@ async function generateWithGemini() {
     })
 
     if (response?.success && response?.data) {
-      youtubeTitle.value = response.data.title
+      youtubeTitle.value = `${name} Season ${s} Episode ${e} Full Episode 🎬`
       youtubeDescription.value = response.data.description
       return
     }
@@ -268,7 +262,7 @@ async function generateWithGemini() {
     isGeneratingGemini.value = false
   }
 
-  youtubeTitle.value = `${name} Season ${s} Episode ${e} [F.u.l.l E.p.i.s.o.d.e]`
+  youtubeTitle.value = `${name} Season ${s} Episode ${e} Full Episode 🎬`
   youtubeDescription.value = `Watch ${name} - Season ${s} Episode ${e} Full Episode\n\n${name} S${s}E${e} HD\n${name} S${s} E${e} Full HD\n${name} S${s}XE${e} Full Episode\n${name} S${s} X E${e} Full Episode HD\n${name} Season ${s} Episode ${e} HD\n${name} Season ${s} Episode ${e} Full HD\n${name} Season ${s} Episode ${e} Full Episode\n\nThis video contains commentary, reactions, analysis, and discussion about ${name} Season ${s} Episode ${e}.\n\nI hope you enjoy watching the series ${name} Season ${s} Episode ${e} on My Channel.\nSubscribe to my channel and get notifications for the latest Episodes.\nThanks for visiting & watching.\n\n#${cleanName}\n#${cleanName}season${s}\n#${cleanName}episode${e}\n#${cleanName}s${s}e${e}\n#tvseries #episodereview #seriesrecap #showbreakdown`
 }
 
@@ -281,7 +275,37 @@ watch([selectedSeason, selectedEpisode], ([s, e]) => {
 /* =====================
    CSV EXPORT GENERATOR
 ===================== */
-function buildCsvRowForDomain(domain, variantIndex = 0) {
+function pickRandomTags(pool, count = 8) {
+  const shuffled = [...pool].sort(() => Math.random() - 0.5)
+  return shuffled.slice(0, count).join(' ')
+}
+
+function getUniqueTitlePool(name, s, e) {
+  const base = `${name} Season ${s} Episode ${e} Full Episode`
+  const templates = [
+    `${base} 🎬`,
+    `${base} 🎥`,
+    `${base} 🎞️`,
+    `${base} 🍿`,
+    `${base} 📽️`,
+    `${base} 📺`,
+    `${base} HD 🎬`,
+    `${base} HD 🎥`,
+    `${base} HD 🎞️`,
+    `${base} HD 🍿`,
+    `${base} HD 📽️`,
+    `${base} HD 📺`
+  ]
+
+  const shuffled = [...templates]
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+  }
+  return shuffled
+}
+
+function buildCsvRowForDomain(domain, customTitle = '') {
   if (!tv.value || !selectedSeason.value || !selectedEpisode.value) return ''
 
   const name = (tv.value.name || '').trim()
@@ -309,7 +333,7 @@ function buildCsvRowForDomain(domain, variantIndex = 0) {
         .filter(Boolean)
     : []
 
-  const fallbackCastParts = ['mcdermott', 'monk']
+  const fallbackCastParts = ['sophiemonk', 'monk', 'eoghanmcdermott', 'mcdermott']
   const castPartTags = (rawCastParts.length ? rawCastParts : fallbackCastParts).map(
     part => `#${part}`
   )
@@ -321,75 +345,46 @@ function buildCsvRowForDomain(domain, variantIndex = 0) {
           .map(n => (n?.name || '').toLowerCase().replace(/[^a-z0-9]/g, ''))
           .filter(Boolean)
           .map(net => `#${net}`)
-      : ['#9now']
+      : ['#9now', '#9go', '#ninenetwork']
 
-  const titleTemplates = [
-    `${name} ; Season ${s} Episode ${e} HD`,
-    `${name} ; Season ${s} Episode ${e} Full HD`,
-    `${name} ; Season ${s} Episode ${e} Full Episode`,
-    `${name} ; Season ${s} Episode ${e} - Full Episode`,
-    `${name} ; Season ${s} Episode ${e} - Full HD`
+  const pickedTitle = customTitle || getUniqueTitlePool(name, s, e)[0]
+
+  const tagPool = [
+    ...new Set([
+      ...castFullTags,
+      ...castPartTags,
+      ...networkTags,
+      '#datingshow',
+      '#dating',
+      '#reality',
+      '#serieshighlights',
+      '#tvseries',
+      '#episodereview',
+      '#episodebreakdown',
+      `#episode${e}`,
+      slug ? `#${slug}` : '',
+      slug ? `#${slug}season${s}` : '',
+      slug ? `#${slug}s${s}` : '',
+      slug ? `#${slug}s${s}e${e}` : '',
+      slug ? `#${slug}${s}x${e}` : '',
+      slug ? `#${slug}episode${e}` : '',
+      slug ? `#${slug}review` : ''
+    ].filter(Boolean))
   ]
 
-  const pickedTitle =
-    titleTemplates[(variantIndex + Math.floor(Math.random() * titleTemplates.length)) % titleTemplates.length]
+  const randomTagCount = 7 + Math.floor(Math.random() * 4)
+  const uniqueTags = pickRandomTags(tagPool, randomTagCount)
 
-  const dynamicTags = [
-    ...castFullTags,
-    '#datingshow',
-    slug ? `#${slug}${s}x${e}` : '',
-    slug ? `#${slug}season${s}` : '',
-    ...castPartTags,
-    ...networkTags
-  ].filter(Boolean)
-
-  const uniqueTags = [...new Set(dynamicTags)].join(' ')
-
-  const descriptionTemplates = [
-    [
-      `${name} ; Season ${s} Episode ${e} - Full Episode`,
-      `${name} S${s} E${e}`,
-      `${name} S${s}xE${e}`,
-      `${name} ${s}x${e}`,
-      '',
-      `Enjoy the latest episode review, highlights, and breakdown of ${name} S${s}E${e}. Don't forget to like, comment, and subscribe for more updates!`,
-      '',
-      uniqueTags
-    ].join('\n'),
-    [
-      `${name} S${s} E${e}`,
-      `${name} S${s}xE${e}`,
-      `${name} ${s}x${e}`,
-      `${name} ; Season ${s} Episode ${e} - Full Episode`,
-      '',
-      `Watch the full recap, key moments, and episode breakdown for ${name} S${s}E${e}. Hit like, drop a comment, and subscribe so you don't miss the next episode!`,
-      '',
-      uniqueTags
-    ].join('\n'),
-    [
-      `${name} ; Season ${s} Episode ${e} - Full Episode`,
-      `${name} ${s}x${e}`,
-      `${name} S${s}xE${e}`,
-      `${name} S${s} E${e}`,
-      '',
-      `Catch up on all the drama, highlights, and commentary from ${name} S${s}E${e}. Like, comment, and subscribe for more episodes and updates!`,
-      '',
-      uniqueTags
-    ].join('\n'),
-    [
-      `${name} S${s}xE${e}`,
-      `${name} S${s} E${e}`,
-      `${name} ; Season ${s} Episode ${e} - Full Episode`,
-      `${name} ${s}x${e}`,
-      '',
-      `Here is our full review, top highlights, and breakdown of ${name} S${s}E${e}. Don't forget to like, comment, and subscribe for more!`,
-      '',
-      uniqueTags
-    ].join('\n')
-  ]
-
-  const pickedDescription =
-    descriptionTemplates[(variantIndex + Math.floor(Math.random() * descriptionTemplates.length)) % descriptionTemplates.length]
+  const pickedDescription = [
+    pickedTitle,
+    `${name} S${s} E${e}`,
+    `${name} S${s}xE${e}`,
+    `${name} ${s}x${e}`,
+    '',
+    `Enjoy the latest episode review, highlights, and breakdown of ${name} S${s}E${e}. Don't forget to like, comment, and subscribe for more updates!`,
+    '',
+    uniqueTags
+  ].join('\n')
 
   const thumbs = Array.from({ length: 5 }, (_, i) =>
     `C:\\Users\\Administrator\\Desktop\\thumb\\${getThumbnailFilename(i)}`
@@ -410,25 +405,32 @@ function buildCsvRowForDomain(domain, variantIndex = 0) {
 const csvUsflixSingleRow = computed(() => {
   void randomSeed.value
   if (!tv.value || !selectedSeason.value || !selectedEpisode.value) return ''
-  return buildCsvRowForDomain('https://usflix.online', 0)
+  const name = (tv.value.name || '').trim()
+  const titles = getUniqueTitlePool(name, selectedSeason.value, selectedEpisode.value)
+  return buildCsvRowForDomain('https://usflix.online', titles[0])
 })
 
 const csvPrimeSeriesSingleRow = computed(() => {
   void randomSeed.value
   if (!tv.value || !selectedSeason.value || !selectedEpisode.value) return ''
-  return buildCsvRowForDomain('https://primeseries.online', 0)
+  const name = (tv.value.name || '').trim()
+  const titles = getUniqueTitlePool(name, selectedSeason.value, selectedEpisode.value)
+  return buildCsvRowForDomain('https://primeseries.online', titles[1])
 })
 
-// 1 kotak CSV gabungan di bawahnya: 5 baris usflix + 5 baris primeseries (total 10 baris)
+// 1 kotak CSV gabungan di bawahnya: 5 baris usflix.online + 5 baris primeseries.online (total 10 baris, judul unik)
 const combinedBulkCSV = computed(() => {
   void randomSeed.value
   if (!tv.value || !selectedSeason.value || !selectedEpisode.value) return ''
 
+  const name = (tv.value.name || '').trim()
+  const uniqueTitles = getUniqueTitlePool(name, selectedSeason.value, selectedEpisode.value)
+
   const usflix5 = Array.from({ length: 5 }, (_, i) =>
-    buildCsvRowForDomain('https://usflix.online', i)
+    buildCsvRowForDomain('https://usflix.online', uniqueTitles[i])
   )
   const prime5 = Array.from({ length: 5 }, (_, i) =>
-    buildCsvRowForDomain('https://primeseries.online', i)
+    buildCsvRowForDomain('https://primeseries.online', uniqueTitles[i + 5])
   )
 
   return [...usflix5, ...prime5].filter(Boolean).join('\n')
